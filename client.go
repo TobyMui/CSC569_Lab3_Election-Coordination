@@ -2,7 +2,7 @@ package main
 
 import (
         "fmt"
-        "CSC569lab2/shared"
+        "CSC569lab3/shared"
         "math/rand"
         "net/rpc"
         "os"

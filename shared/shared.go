@@ -1,10 +1,11 @@
 package shared
 
 import (
-    "math/rand"
-    "time"
-    "errors"
-    "fmt"
+	"errors"
+	"fmt"
+	"math/rand"
+	"sync"
+	"time"
 )
 
 func init() {
@@ -161,4 +162,64 @@ func (m *Membership) Combine(other *Membership) {
             m.Members[id] = np
         }
     }
+}
+
+
+
+// =======================================================================
+// Raft Stuff
+// =======================================================================
+
+type RaftMsgType int
+
+const (
+    MsgRequestVote RaftMsgType = 1 
+    MsgVoteResponse RaftMsgType = 2
+    MsgAppendEntries RaftMsgType = 3
+    MsgAppendReply RaftMsgType = 4
+)
+
+// Struct for raft messages
+type RaftMessage struct {
+    Type RaftMsgType // Type of message
+    From int         // ID of the node sending the message
+    To int           // ID of the node receiving the message 
+    Term int         // sender's current term    
+    VoteGranted bool // for vote responses
+    Success bool     // for append entries
+}
+
+// Message queue for Raft nodes
+// Each node ID maps to a slice of message waiting for the node. 
+type Mailboxes struct {
+    mu sync.Mutex               // protects from race conditions
+    Inbox map[int][]RaftMessage // node ID -> pending message for that node
+}
+
+
+// Creates mailboxes for Raft nodes. 
+func NewMailboxes() *Mailboxes {
+    return &Mailboxes{ Inbox: make(map[int][]RaftMessage)}
+}
+
+// Send adds a Raft message to the receiving node's mailbox. 
+func (m *Mailboxes) Send(msg RaftMessage, ack *bool) error {
+    m.mu.Lock()
+    defer m.mu.Unlock()
+    if m.Inbox == nil {
+        m.Inbox = make(map[int][]RaftMessage)
+    }
+    m.Inbox[msg.To] = append(m.Inbox[msg.To], msg)
+    *ack = true
+    return nil
+}
+
+// Poll returns all pending messages for the given node ID
+func (m *Mailboxes) Poll(id int, reply *[]RaftMessage) error {
+    m.mu.Lock()
+    defer m.mu.Unlock()
+    msgs := m.Inbox[id]
+    delete(m.Inbox, id)
+    *reply = msgs
+    return nil
 }

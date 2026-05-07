@@ -1,7 +1,7 @@
 package main
 
 import (
-	"CSC569lab2/shared"
+	"CSC569lab3/shared"
 	"io"
 	"net/http"
 	"net/rpc"
@@ -11,10 +11,12 @@ func main() {
 	// create a Membership list
 	nodes := shared.NewMembership()
 	requests := shared.NewRequests()
+	mailboxes := shared.NewMailboxes()
 
 	// register nodes with `rpc.DefaultServer`
 	rpc.Register(nodes)
 	rpc.Register(requests)
+	rpc.Register(mailboxes)
 
 	// register an HTTP handler for RPC communication
 	rpc.HandleHTTP()
