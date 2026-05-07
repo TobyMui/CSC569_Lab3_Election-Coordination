@@ -19,6 +19,10 @@ const (
 	ELECTION_MAX_MS  = 300
 	// Z: how long a candidate waits to tally votes after broadcasting.
 	VOTE_TALLY = 200 * time.Millisecond
+
+	// By convention, node 1 is the leader for term 1 at startup.
+	INITIAL_LEADER = 1
+	INITIAL_TERM   = 1
 )
 
 type Role int
@@ -215,9 +219,29 @@ func (r *Raft) startElection() {
 	}
 }
 
+// sendHeartbeats fans out one round of AppendEntries to all peers.
+func (r *Raft) sendHeartbeats(term int) {
+	for peer := 1; peer <= NUM_NODES; peer++ {
+		if peer == r.id {
+			continue
+		}
+		msg := shared.RaftMessage{
+			Type: shared.MsgAppendEntries,
+			From: r.id,
+			To:   peer,
+			Term: term,
+		}
+		go r.send(msg)
+	}
+}
+
 // heartbeatLoop runs only while we are Leader for the given term.
 // It exits cleanly the moment we step down.
 func (r *Raft) heartbeatLoop(term int) {
+	// Send one immediately so followers learn of us without waiting
+	// for the first ticker fire.
+	r.sendHeartbeats(term)
+
 	t := time.NewTicker(HEARTBEAT_PERIOD)
 	defer t.Stop()
 	for range t.C {
@@ -228,18 +252,7 @@ func (r *Raft) heartbeatLoop(term int) {
 		}
 		r.mu.Unlock()
 
-		for peer := 1; peer <= NUM_NODES; peer++ {
-			if peer == r.id {
-				continue
-			}
-			msg := shared.RaftMessage{
-				Type: shared.MsgAppendEntries,
-				From: r.id,
-				To:   peer,
-				Term: term,
-			}
-			go r.send(msg)
-		}
+		r.sendHeartbeats(term)
 	}
 }
 
@@ -263,19 +276,32 @@ func main() {
 		return
 	}
 
+	// At startup, every node begins at term 1 with node 1 as the known
+	// leader. This way the cluster's view of "who's leader" is consistent
+	// from t=0 regardless of process startup order, and no node will
+	// start a spurious election before node 1's first heartbeat lands.
+	// If node 1 dies, the standard election timer triggers and a new
+	// leader is elected at term 2 or higher.
 	r := &Raft{
 		id:              id,
 		server:          server,
-		currentTerm:     0,
-		votedFor:        -1,
+		currentTerm:     INITIAL_TERM,
+		votedFor:        INITIAL_LEADER,
 		role:            Follower,
-		leaderID:        -1,
+		leaderID:        INITIAL_LEADER,
 		lastHeard:       time.Now(),
 		electionTimeout: newElectionTimeout(),
 	}
 
-	fmt.Printf("Node %d: starting as Follower (election timeout %v)\n",
-		id, r.electionTimeout)
+	if id == INITIAL_LEADER {
+		r.role = Leader
+		fmt.Printf("Node %d: starting as Leader for term %d\n",
+			id, INITIAL_TERM)
+		go r.heartbeatLoop(INITIAL_TERM)
+	} else {
+		fmt.Printf("Node %d: starting as Follower of node %d for term %d (election timeout %v)\n",
+			id, INITIAL_LEADER, INITIAL_TERM, r.electionTimeout)
+	}
 
 	go r.pollLoop()
 	go r.electionTicker()
